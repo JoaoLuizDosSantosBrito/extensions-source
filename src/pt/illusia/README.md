@@ -24,6 +24,10 @@ Projeto pessoal, sem vínculo com o Illusia, o Mihon ou o Keiyoushi. As obras pe
 
 ## Versões
 
+### 1.6.3 (28/12/2026)
+
+- Primeira versão para distribuição, com a assinatura definitiva. As funções são as mesmas da 1.6.2.
+
 ### 1.6.2 (28/12/2026)
 
 - Os capítulos agora mostram as imagens, com a legenda abaixo quando existe.
