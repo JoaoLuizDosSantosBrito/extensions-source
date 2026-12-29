@@ -21,6 +21,8 @@ class ParserTest {
         return Jsoup.parse(File(folder, "$name.htm"), "UTF-8", "https://illusia.com.br/")
     }
 
+    private fun Document.paragraphs() = (parseContent().single() as Block.Text).paragraphs
+
     private fun chapter(content: String) = Jsoup.parse("<section id=chapter-content><div>$content</div></section>")
 
     @Test
@@ -111,7 +113,7 @@ class ParserTest {
     @Test
     fun chapterText() {
         val document = page("capitulo")
-        val paragraphs = document.parseParagraphs()
+        val paragraphs = document.paragraphs()
         assertEquals("Carmesim", document.parseChapterTitle())
         assertEquals("“Dói!” [1]", paragraphs[0])
         assertEquals("“Dói tanto!”", paragraphs[1])
@@ -123,19 +125,58 @@ class ParserTest {
         assertTrue(paragraphs.none { "adsbygoogle" in it || "↩" in it })
     }
 
+    /** "T3" for three paragraphs, "I" for an image. */
+    private fun List<Block>.outline() = joinToString(" ") { if (it is Block.Text) "T${it.paragraphs.size}" else "I" }
+
+    @Test
+    fun imageBetweenParagraphs() {
+        val blocks = page("imagem").parseContent()
+        val (before, image, after) = blocks
+        assertEquals(3, blocks.size)
+        assertEquals("https://pbs.twimg.com/media/E2blRL_XIAQMMkk.png:orig", (image as Block.Image).url)
+        assertTrue((before as Block.Text).paragraphs.last().startsWith("— Ah, tudo bem."))
+        assertEquals("— Pode sim, sem problemas", (after as Block.Text).paragraphs.first().take(25))
+    }
+
+    @Test
+    fun manyImages() {
+        val blocks = page("imagem2").parseContent()
+        val images = blocks.filterIsInstance<Block.Image>()
+        assertEquals(22, images.size)
+        assertTrue(images.all { it.url.startsWith("https://od.lk/s/") && ' ' !in it.url })
+        assertTrue(blocks.first() is Block.Image)
+        assertEquals("ATO 1 | Jornada do Cupim", (blocks[1] as Block.Text).paragraphs.first())
+        assertTrue(blocks.filterIsInstance<Block.Text>().none { text -> text.paragraphs.any { '\uFFFC' in it } })
+    }
+
+    @Test
+    fun imageForms() {
+        val blocks = Jsoup.parse(
+            "<section id=chapter-content><p>um <img class=emoji alt='😀' src=/e.png> dois<img src='/wp-content/a b.png'>três</p>" +
+                "<figure><img data-src=https://x.com/b.png src='data:image/gif;base64,R0'><figcaption>legenda</figcaption></figure>" +
+                "<img src='data:image/gif;base64,R0'><img></section>",
+            "https://illusia.com.br/story/x/y/",
+        ).parseContent()
+        assertEquals("T1 I T1 I T1", blocks.outline())
+        assertEquals(listOf("um 😀 dois"), (blocks[0] as Block.Text).paragraphs)
+        assertEquals("https://illusia.com.br/wp-content/a%20b.png", (blocks[1] as Block.Image).url)
+        assertEquals("https://x.com/b.png", (blocks[3] as Block.Image).url)
+        assertEquals(listOf("legenda"), (blocks[4] as Block.Text).paragraphs)
+    }
+
     @Test
     fun keepsTextOutsideParagraphs() {
         val document = chapter(
             "solto<p>um<br>dois <b>três</b></p><blockquote><p>quatro</p>cinco</blockquote><ul><li>seis</li><li>sete</li></ul>" +
                 "<p>&nbsp;</p><p style='display: none'>oculto</p><script>x()</script><ins>anúncio</ins><hr>fim",
         )
-        assertEquals(listOf("solto", "um", "dois três", "quatro", "cinco", "seis", "sete", "fim"), document.parseParagraphs())
+        assertEquals(listOf("solto", "um", "dois três", "quatro", "cinco", "seis", "sete", "fim"), document.paragraphs())
     }
 
     @Test
     fun lockedChapter() {
         val document = chapter("<form class=post-password-form><p>Digite a senha</p></form>")
-        assertThrows(Exception::class.java) { document.parseParagraphs() }
+        assertThrows(Exception::class.java) { document.parseContent() }
     }
 
     @Test

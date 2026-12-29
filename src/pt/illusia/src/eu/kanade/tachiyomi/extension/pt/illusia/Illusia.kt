@@ -28,26 +28,27 @@ abstract class Illusia :
 
     private val preferences by getPreferencesLazy()
 
-    // Covers are static files, only the pages are limited.
+    // Only the site's own pages are limited: covers are static files, and a chapter's images are mostly on other sites.
     override fun OkHttpClient.Builder.configureClient() = addInterceptor(TextPageInterceptor)
-        .rateLimit(1) { it.pathSegments.first() != "wp-content" }
+        .rateLimit(1) { it.host == baseUrl.toHttpUrl().host && it.pathSegments.first() != "wp-content" }
 
     override suspend fun getPopularMangaList(page: Int): MangasPage = search(searchUrl(baseUrl, page, orderBy = "comment_count"))
 
     override suspend fun getLatestMangaList(page: Int): MangasPage = client.get(baseUrl, Fetch.DOCUMENT).asJsoup().parseLatest()
 
-    override suspend fun getSearchMangaList(page: Int, query: String, filters: FilterList): MangasPage = search(
-        searchUrl(
-            baseUrl,
-            page,
-            query.trim(),
-            orderBy = filters.firstInstanceOrNull<OrderFilter>()?.selected.orEmpty(),
-            genre = filters.firstInstanceOrNull<GenreFilter>()?.selected.orEmpty(),
-            nationality = filters.firstInstanceOrNull<NationalityFilter>()?.selected.orEmpty(),
-            status = filters.firstInstanceOrNull<StatusFilter>()?.selected.orEmpty(),
-            rating = filters.firstInstanceOrNull<RatingFilter>()?.selected.orEmpty(),
-        ),
-    )
+    override suspend fun getSearchMangaList(page: Int, query: String, filters: FilterList): MangasPage {
+        val text = query.trim()
+        val genre = filters.firstInstanceOrNull<GenreFilter>()?.selected.orEmpty()
+        val nationality = filters.firstInstanceOrNull<NationalityFilter>()?.selected.orEmpty()
+        val status = filters.firstInstanceOrNull<StatusFilter>()?.selected.orEmpty()
+        val rating = filters.firstInstanceOrNull<RatingFilter>()?.selected.orEmpty()
+        val orderBy = filters.firstInstanceOrNull<OrderFilter>()?.selected.orEmpty()
+
+        val result = search(searchUrl(baseUrl, page, text, orderBy, genre, nationality, status, rating))
+        if (page > 1 || listOf(genre, nationality, status, rating).any { it.isNotEmpty() }) return result
+
+        return result.withAltTitles(findByAltTitle(text)) { title -> search(searchUrl(baseUrl, 1, title)).mangas }
+    }
 
     private suspend fun search(url: HttpUrl): MangasPage = client.get(url, Fetch.DOCUMENT).asJsoup().parseNovelList()
 
@@ -83,11 +84,20 @@ abstract class Illusia :
 
     override suspend fun getPageList(chapter: SChapter): List<Page> {
         val document = client.get(getChapterUrl(chapter), Fetch.DOCUMENT).asJsoup()
-        val paragraphs = document.parseParagraphs()
-        if (paragraphs.isEmpty()) return emptyList()
+        val blocks = document.parseContent()
+        if (blocks.isEmpty()) return emptyList()
 
-        return createTextPages(document.parseChapterTitle(), paragraphs, preferences.textStyle())
-            .mapIndexed { index, page -> Page(index, imageUrl = page.toUrl()) }
+        val title = document.parseChapterTitle()
+        val style = preferences.textStyle()
+        val heading = if (blocks.first() is Block.Image) createTextPages(title, emptyList(), style) else emptyList()
+        val pages = blocks.flatMapIndexed { index, block ->
+            when (block) {
+                is Block.Text -> createTextPages(title.takeIf { index == 0 }, block.paragraphs, style).map { it.toUrl() }
+                is Block.Image -> listOf(block.url)
+            }
+        }
+
+        return (heading.map { it.toUrl() } + pages).mapIndexed { index, url -> Page(index, imageUrl = url) }
     }
 
     override fun getFilterList(data: JsonElement?): FilterList = FilterList(OrderFilter(), GenreFilter(), NationalityFilter(), StatusFilter(), RatingFilter())

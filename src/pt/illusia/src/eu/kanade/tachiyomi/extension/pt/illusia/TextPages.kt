@@ -51,15 +51,15 @@ internal class TextPage(
     }
 }
 
-internal fun chapterText(title: String, paragraphs: List<String>): String = (listOf(title) + paragraphs).joinToString(PARAGRAPH_SEPARATOR)
+internal fun chapterText(title: String?, paragraphs: List<String>): String = (listOfNotNull(title) + paragraphs).joinToString(PARAGRAPH_SEPARATOR)
 
 /**
  * Splits the chapter between lines. A page ends where the next one's first line starts, so that the text runs on evenly
- * when the reader joins the pages into a strip.
+ * when the reader joins the pages into a strip. Text after an image has no [title].
  */
-internal fun createTextPages(title: String, paragraphs: List<String>, style: TextStyle): List<TextPage> {
+internal fun createTextPages(title: String?, paragraphs: List<String>, style: TextStyle): List<TextPage> {
     val text = chapterText(title, paragraphs)
-    val layout = TextPage(text, title.length, style).createLayout()
+    val layout = TextPage(text, title?.length ?: 0, style).createLayout()
 
     val starts = splitLines(List(layout.lineCount, layout::getLineBottom), PAGE_HEIGHT - CHAPTER_PADDING)
         .mapNotNull { lines -> lines.firstOrNull { text.substring(layout.getLineStart(it), layout.getLineEnd(it)).isNotBlank() } }
@@ -71,7 +71,7 @@ internal fun createTextPages(title: String, paragraphs: List<String>, style: Tex
 
         TextPage(
             text = text.substring(layout.getLineStart(start), next?.let(layout::getLineStart) ?: text.length).trim(),
-            headingLength = if (index == 0) title.length else 0,
+            headingLength = if (index == 0 && title != null) title.length else 0,
             style = style,
             height = textHeight + topPadding + if (next != null) -PAGE_PADDING else CHAPTER_PADDING,
             topPadding = topPadding,

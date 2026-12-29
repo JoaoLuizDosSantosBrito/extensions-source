@@ -6,6 +6,7 @@ import keiyoushi.source.model.SManga
 import keiyoushi.utils.attrOrNull
 import keiyoushi.utils.escapeMarkdown
 import keiyoushi.utils.textOrNull
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 
@@ -118,20 +119,49 @@ private fun SChapter.numberInName(): Double? = chapterRegex.find(name)?.groupVal
 
 internal fun Document.parseChapterTitle(): String = selectFirst("h1.chapter__title")!!.text()
 
-/** The chapter's text, with the translator's notes numbered in it and listed at the end. */
-internal fun Document.parseParagraphs(): List<String> {
+/** A run of paragraphs, or an image, in a chapter. */
+internal sealed interface Block {
+    class Text(val paragraphs: List<String>) : Block
+    class Image(val url: String) : Block
+}
+
+/** The chapter's text and images, with the translator's notes numbered in the text and listed at the end. */
+internal fun Document.parseContent(): List<Block> {
     if (selectFirst("form.post-password-form") != null) throw Exception("Capítulo protegido por senha no site")
 
     val content = selectFirst("#chapter-content")?.clone() ?: return emptyList()
+    // A copied element loses the address its links are relative to.
+    content.setBaseUri(baseUri())
     val notes = content.select(".illusia-fn-item .illusia-fn-content").mapIndexedNotNull { index, note ->
         note.textOrNull()?.let { "[${index + 1}] $it" }
     }
     content.select(".illusia-fn-container, script, style, noscript, ins, button, iframe, [hidden], [style*=display: none], [style*=display:none]").remove()
     content.select("sup.illusia-fn-sup").forEach { it.text("[${it.text()}]") }
+    content.select("img").forEach { image ->
+        val text = if (image.hasClass("emoji")) image.attr("alt") else image.imageUrl()?.let { "$LINE_BREAK$IMAGE_MARK$it$LINE_BREAK" }
+        image.tagName("span").text(text.orEmpty())
+    }
 
-    val paragraphs = content.paragraphs()
-    return if (notes.isEmpty()) paragraphs else paragraphs + "Notas" + notes
+    val lines = content.paragraphs() + if (notes.isEmpty()) emptyList() else listOf("Notas") + notes
+    return buildList {
+        val paragraphs = mutableListOf<String>()
+        fun endText() {
+            if (paragraphs.isNotEmpty()) add(Block.Text(paragraphs.toList()))
+            paragraphs.clear()
+        }
+        lines.forEach { line ->
+            if (line.startsWith(IMAGE_MARK)) {
+                endText()
+                add(Block.Image(line.removePrefix(IMAGE_MARK)))
+            } else {
+                paragraphs += line
+            }
+        }
+        endText()
+    }
 }
+
+private fun Element.imageUrl(): String? = (absUrl("data-src").ifEmpty { absUrl("src") }).toHttpUrlOrNull()?.toString()
 
 /** The text of the innermost blocks, split at line breaks, with the text left loose between them. */
 private fun Element.paragraphs(): List<String> {
@@ -142,3 +172,5 @@ private fun Element.paragraphs(): List<String> {
 }
 
 private const val LINE_BREAK = "\u2028"
+
+private const val IMAGE_MARK = "\uFFFC"
